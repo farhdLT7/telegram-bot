@@ -1,35 +1,81 @@
 import asyncio
 import logging
-from telethon import TelegramClient, events
 import os
+from groq import Groq
+from telegram import Bot
+from telegram.error import TelegramError
+from datetime import datetime
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
 log = logging.getLogger(__name__)
 
-API_ID = int(os.environ.get("API_ID", 2040))
-API_HASH = os.environ.get("API_HASH", "b18441a1ff607e10a989891a5462e627")
-TARGET_CHANNEL = os.environ.get("TARGET_CHANNEL", "@mihan_proje")
-MY_MESSAGE = os.environ.get("MY_MESSAGE", "سلام! پروژه تون رو دیدم، در این حوزه تخصص دارم و آماده همکاری هستم. برای هماهنگی بیشتر پیام بدید")
-DELAY_SECONDS = int(os.environ.get("DELAY_SECONDS", 8))
-SESSION = os.environ.get("SESSION", "")
+TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+CHANNEL_ID     = os.environ["CHANNEL_ID"]
+GROQ_KEY       = os.environ["GROQ_API_KEY"]
+INTERVAL_HOURS = int(os.getenv("INTERVAL_HOURS", "4"))
 
-client = TelegramClient("my_account", API_ID, API_HASH)
+client = Groq(api_key=GROQ_KEY)
 
-@client.on(events.NewMessage(chats=TARGET_CHANNEL))
-async def on_new_project(event):
-    log.info("پست جدید در کانال!")
-    await asyncio.sleep(DELAY_SECONDS)
+SYSTEM_PROMPT = """تو یک شاعر و نویسنده ایرانی هستی با روحی ظریف و غمگین.
+هر بار که می نویسی، یک متن کاملا منحصربه فرد خلق کن.
+سبک نوشتاریت ترکیبی از نثر شاعرانه، احساس عمیق و تصویرسازی ظریف است.
+از کلیشه بپرهیز. از دل بنویس.
+فقط متن شاعرانه بنویس، هیچ توضیح یا مقدمه ای اضافه نکن."""
+
+USER_PROMPTS = [
+    "یک متن غمگین و شاعرانه درباره دلتنگی بنویس. کوتاه، عمیق، بی نظیر.",
+    "درباره شب و تنهایی بنویس. نثر شاعرانه. حس واقعی.",
+    "یک متن کوتاه درباره چیزی که رفت و برنگشت بنویس.",
+    "درباره باران و خاطره بنویس. غمگین و زیبا.",
+    "از جنس سکوت بنویس. از آنچه گفته نشد.",
+    "یک متن شاعرانه درباره پاییز روح بنویس.",
+    "درباره عشقی که فقط در خاطره زنده است بنویس.",
+    "از نگاهی بنویس که دیگر نیست.",
+]
+
+prompt_index = 0
+
+def generate_poem() -> str:
+    global prompt_index
+    prompt = USER_PROMPTS[prompt_index % len(USER_PROMPTS)]
+    prompt_index += 1
+    response = client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt}
+        ],
+        max_tokens=400
+    )
+    return response.choices[0].message.content.strip()
+
+async def post_poem():
+    bot = Bot(token=TELEGRAM_TOKEN)
+    log.info("در حال تولید متن...")
     try:
-        await event.reply(MY_MESSAGE)
-        log.info("پیام ارسال شد")
+        poem = generate_poem()
+        now = datetime.now().strftime("%H:%M")
+        caption = f"{poem}\n\n🕯 {now}"
+        await bot.send_message(
+            chat_id=CHANNEL_ID,
+            text=caption,
+            parse_mode=None
+        )
+        log.info("متن با موفقیت ارسال شد.")
+    except TelegramError as e:
+        log.error(f"خطای تلگرام: {e}")
     except Exception as e:
         log.error(f"خطا: {e}")
 
 async def main():
-    await client.start()
-    log.info("ربات شروع شد - منتظر پروژه جدید...")
-    await client.run_until_disconnected()
+    log.info(f"ربات شاعر شروع شد - هر {INTERVAL_HOURS} ساعت پست میذاره")
+    await post_poem()
+    while True:
+        await asyncio.sleep(INTERVAL_HOURS * 3600)
+        await post_poem()
 
 if __name__ == "__main__":
     asyncio.run(main())
-  
